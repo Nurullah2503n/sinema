@@ -7,6 +7,9 @@ on:
       - master
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,6 +17,711 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Scaffold full Android project files if missing
+        run: |
+          python3 - << 'EOF'
+          import os
+
+          def write_file(path, content):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              with open(path, "w", encoding="utf-8") as f:
+                  f.write(content.lstrip("\n"))
+
+          write_file("settings.gradle.kts", """
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "SH Sinema"
+          include(":app")
+          """)
+
+          write_file("build.gradle.kts", """
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          """)
+
+          write_file("gradle.properties", """
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=true
+          kotlin.code.style=official
+          android.nonTransitiveRClass=true
+          """)
+
+          write_file("app/proguard-rules.pro", """
+          -keepattributes *Annotation*
+          -keepclassmembers class * {
+              @androidx.annotation.Keep <methods>;
+          }
+          """)
+
+          write_file("app/build.gradle.kts", """
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.shsinema.app"
+              compileSdk = 34
+
+              defaultConfig {
+                  applicationId = "com.shsinema.app"
+                  minSdk = 23
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      proguardFiles(
+                          getDefaultProguardFile("proguard-android-optimize.txt"),
+                          "proguard-rules.pro"
+                      )
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions {
+                  jvmTarget = "17"
+              }
+          }
+
+          dependencies {
+              implementation("androidx.core:core-ktx:1.13.1")
+              implementation("androidx.appcompat:appcompat:1.7.0")
+              implementation("com.google.android.material:material:1.12.0")
+              implementation("androidx.constraintlayout:constraintlayout:2.1.4")
+              implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
+
+              implementation("androidx.media3:media3-exoplayer:1.4.1")
+              implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+              implementation("androidx.media3:media3-ui:1.4.1")
+
+              implementation("com.github.bumptech.glide:glide:4.16.0")
+              implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+          }
+          """)
+
+          write_file("app/src/main/res/values/strings.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">SH Sinema</string>
+          </resources>
+          """)
+
+          write_file("app/src/main/AndroidManifest.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.shsinema.app">
+
+              <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+              <uses-feature android:name="android.software.leanback" android:required="false" />
+              <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+
+              <application
+                  android:allowBackup="true"
+                  android:icon="@drawable/sh_sinema_logo"
+                  android:label="@string/app_name"
+                  android:roundIcon="@drawable/sh_sinema_logo"
+                  android:supportsRtl="true"
+                  android:usesCleartextTraffic="true"
+                  android:theme="@style/Theme.MaterialComponents.DayNight.NoActionBar">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:banner="@drawable/sh_sinema_logo">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                          <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <activity
+                      android:name=".PlayerActivity"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+                      android:screenOrientation="sensorLandscape"
+                      android:theme="@style/Theme.MaterialComponents.NoActionBar" />
+              </application>
+          </manifest>
+          """)
+
+          write_file("app/src/main/res/drawable/card_focus_bg.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <selector xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:state_focused="true">
+                  <shape android:shape="rectangle">
+                      <solid android:color="#1E1E1E" />
+                      <stroke android:width="3dp" android:color="#FFD700" />
+                      <corners android:radius="10dp" />
+                  </shape>
+              </item>
+              <item>
+                  <shape android:shape="rectangle">
+                      <solid android:color="#141414" />
+                      <stroke android:width="1dp" android:color="#2C2C2C" />
+                      <corners android:radius="10dp" />
+                  </shape>
+              </item>
+          </selector>
+          """)
+
+          write_file("app/src/main/res/layout/activity_main.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#0B0B0E"
+              android:orientation="vertical">
+
+              <LinearLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:background="#121218"
+                  android:gravity="center_vertical"
+                  android:orientation="horizontal"
+                  android:padding="12dp">
+
+                  <ImageView
+                      android:id="@+id/ivAppLogo"
+                      android:layout_width="130dp"
+                      android:layout_height="68dp"
+                      android:contentDescription="SH Sinema Logo"
+                      android:scaleType="fitCenter"
+                      android:src="@drawable/sh_sinema_logo" />
+
+                  <LinearLayout
+                      android:layout_width="0dp"
+                      android:layout_height="wrap_content"
+                      android:layout_marginStart="12dp"
+                      android:layout_weight="1"
+                      android:orientation="vertical">
+
+                      <TextView
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="SH SİNEMA"
+                          android:textColor="#FFD700"
+                          android:textSize="20sp"
+                          android:textStyle="bold" />
+
+                      <TextView
+                          android:id="@+id/tvMovieCount"
+                          android:layout_width="wrap_content"
+                          android:layout_height="wrap_content"
+                          android:text="Katalog yükleniyor..."
+                          android:textColor="#AAAAAA"
+                          android:textSize="12sp" />
+                  </LinearLayout>
+
+                  <EditText
+                      android:id="@+id/etSearch"
+                      android:layout_width="180dp"
+                      android:layout_height="42dp"
+                      android:background="@drawable/card_focus_bg"
+                      android:hint="Film ara..."
+                      android:imeOptions="actionSearch"
+                      android:inputType="text"
+                      android:paddingHorizontal="12dp"
+                      android:singleLine="true"
+                      android:textColor="#FFFFFF"
+                      android:textColorHint="#777777"
+                      android:textSize="14sp" />
+              </LinearLayout>
+
+              <HorizontalScrollView
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:background="#101015"
+                  android:paddingVertical="8dp"
+                  android:scrollbars="none">
+
+                  <com.google.android.material.chip.ChipGroup
+                      android:id="@+id/chipGroupCategories"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:paddingHorizontal="12dp"
+                      app:singleLine="true"
+                      app:singleSelection="true" />
+              </HorizontalScrollView>
+
+              <ProgressBar
+                  android:id="@+id/progressBar"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="center"
+                  android:layout_marginTop="48dp"
+                  android:indeterminateTint="#FFD700" />
+
+              <androidx.recyclerview.widget.RecyclerView
+                  android:id="@+id/rvMovies"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:clipToPadding="false"
+                  android:padding="10dp" />
+
+          </LinearLayout>
+          """)
+
+          write_file("app/src/main/res/layout/item_movie.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              android:layout_width="match_parent"
+              android:layout_height="wrap_content"
+              android:layout_margin="6dp"
+              android:background="@drawable/card_focus_bg"
+              android:clickable="true"
+              android:focusable="true"
+              android:orientation="vertical"
+              android:padding="6dp">
+
+              <FrameLayout
+                  android:layout_width="match_parent"
+                  android:layout_height="190dp">
+
+                  <ImageView
+                      android:id="@+id/ivPoster"
+                      android:layout_width="match_parent"
+                      android:layout_height="match_parent"
+                      android:scaleType="centerCrop"
+                      android:src="@drawable/sh_sinema_logo" />
+
+                  <TextView
+                      android:id="@+id/tvCategoryBadge"
+                      android:layout_width="wrap_content"
+                      android:layout_height="wrap_content"
+                      android:layout_gravity="top|end"
+                      android:layout_margin="6dp"
+                      android:background="#CC000000"
+                      android:paddingHorizontal="6dp"
+                      android:paddingVertical="2dp"
+                      android:text="FİLM"
+                      android:textColor="#FFD700"
+                      android:textSize="10sp"
+                      android:textStyle="bold" />
+              </FrameLayout>
+
+              <TextView
+                  android:id="@+id/tvMovieTitle"
+                  android:layout_width="match_parent"
+                  android:layout_height="wrap_content"
+                  android:layout_marginTop="6dp"
+                  android:ellipsize="end"
+                  android:maxLines="2"
+                  android:minLines="2"
+                  android:text="Film Adı"
+                  android:textColor="#FFFFFF"
+                  android:textSize="13sp"
+                  android:textStyle="bold" />
+          </LinearLayout>
+          """)
+
+          write_file("app/src/main/res/layout/activity_player.xml", """
+          <?xml version="1.0" encoding="utf-8"?>
+          <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+              xmlns:app="http://schemas.android.com/apk/res-auto"
+              android:layout_width="match_parent"
+              android:layout_height="match_parent"
+              android:background="#000000">
+
+              <androidx.media3.ui.PlayerView
+                  android:id="@+id/playerView"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  app:resize_mode="fit"
+                  app:show_buffering="when_playing"
+                  app:use_controller="true" />
+
+              <ImageView
+                  android:layout_width="90dp"
+                  android:layout_height="48dp"
+                  android:layout_gravity="top|end"
+                  android:layout_margin="16dp"
+                  android:alpha="0.75"
+                  android:src="@drawable/sh_sinema_logo" />
+
+              <TextView
+                  android:id="@+id/tvPlayingTitle"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="top|start"
+                  android:layout_margin="16dp"
+                  android:background="#80000000"
+                  android:paddingHorizontal="12dp"
+                  android:paddingVertical="6dp"
+                  android:textColor="#FFD700"
+                  android:textSize="16sp"
+                  android:textStyle="bold" />
+
+          </FrameLayout>
+          """)
+
+          write_file("app/src/main/java/com/shsinema/app/MovieItem.kt", """
+          package com.shsinema.app
+
+          data class MovieItem(
+              val title: String,
+              val logoUrl: String,
+              val category: String,
+              val streamUrl: String
+          )
+          """)
+
+          write_file("app/src/main/java/com/shsinema/app/M3uParser.kt", """
+          package com.shsinema.app
+
+          import java.net.HttpURLConnection
+          import java.net.URL
+
+          object M3uParser {
+              private const val M3U_URL =
+                  "https://raw.githubusercontent.com/GitLatte/patr0n/refs/heads/site/lists/power-sinema.m3u"
+
+              fun fetchMovies(): List<MovieItem> {
+                  val movies = mutableListOf<MovieItem>()
+                  val connection = URL(M3U_URL).openConnection() as HttpURLConnection
+                  connection.connectTimeout = 15000
+                  connection.readTimeout = 15000
+                  connection.setRequestProperty("User-Agent", "SHSinemaApp/1.0")
+
+                  val lines = connection.inputStream.bufferedReader().readLines()
+                  var currentTitle = ""
+                  var currentLogo = ""
+                  var currentCategory = "Genel"
+
+                  val logoRegex = Regex(\"\"\"tvg-logo="([^"]*)"\"\"\")
+                  val groupRegex = Regex(\"\"\"group-title="([^"]*)"\"\"\")
+
+                  for (rawLine in lines) {
+                      val line = rawLine.trim()
+                      if (line.startsWith("#EXTINF")) {
+                          currentLogo = logoRegex.find(line)?.groupValues?.get(1) ?: ""
+                          val extractedGroup = groupRegex.find(line)?.groupValues?.get(1)?.trim()
+                          currentCategory = if (!extractedGroup.isNullOrEmpty()) extractedGroup else "Genel"
+                          currentTitle = line.substringAfterLast(",").trim()
+                      } else if (line.isNotEmpty() && !line.startsWith("#")) {
+                          if (currentTitle.isNotEmpty()) {
+                              movies.add(
+                                  MovieItem(
+                                      title = currentTitle,
+                                      logoUrl = currentLogo,
+                                      category = currentCategory,
+                                      streamUrl = line
+                                  )
+                              )
+                          }
+                          currentTitle = ""
+                          currentLogo = ""
+                          currentCategory = "Genel"
+                      }
+                  }
+                  return movies
+              }
+          }
+          """)
+
+          write_file("app/src/main/java/com/shsinema/app/MovieAdapter.kt", """
+          package com.shsinema.app
+
+          import android.view.LayoutInflater
+          import android.view.View
+          import android.view.ViewGroup
+          import android.widget.ImageView
+          import android.widget.TextView
+          import androidx.recyclerview.widget.RecyclerView
+          import com.bumptech.glide.Glide
+
+          class MovieAdapter(
+              private var items: List<MovieItem>,
+              private val onClick: (MovieItem) -> Unit
+          ) : RecyclerView.Adapter<MovieAdapter.MovieViewHolder>() {
+
+              class MovieViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+                  val ivPoster: ImageView = view.findViewById(R.id.ivPoster)
+                  val tvTitle: TextView = view.findViewById(R.id.tvMovieTitle)
+                  val tvCategory: TextView = view.findViewById(R.id.tvCategoryBadge)
+              }
+
+              override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): MovieViewHolder {
+                  val view = LayoutInflater.from(parent.context)
+                      .inflate(R.layout.item_movie, parent, false)
+                  return MovieViewHolder(view)
+              }
+
+              override fun onBindViewHolder(holder: MovieViewHolder, position: Int) {
+                  val movie = items[position]
+                  holder.tvTitle.text = movie.title
+                  holder.tvCategory.text = movie.category
+
+                  if (movie.logoUrl.isNotEmpty()) {
+                      Glide.with(holder.itemView.context)
+                          .load(movie.logoUrl)
+                          .placeholder(R.drawable.sh_sinema_logo)
+                          .error(R.drawable.sh_sinema_logo)
+                          .into(holder.ivPoster)
+                  } else {
+                      holder.ivPoster.setImageResource(R.drawable.sh_sinema_logo)
+                  }
+
+                  holder.itemView.setOnClickListener { onClick(movie) }
+              }
+
+              override fun getItemCount(): Int = items.size
+
+              fun updateList(newList: List<MovieItem>) {
+                  items = newList
+                  notifyDataSetChanged()
+              }
+          }
+          """)
+
+          write_file("app/src/main/java/com/shsinema/app/MainActivity.kt", """
+          package com.shsinema.app
+
+          import android.content.Intent
+          import android.content.res.ColorStateList
+          import android.graphics.Color
+          import android.os.Bundle
+          import android.text.Editable
+          import android.text.TextWatcher
+          import android.view.View
+          import android.widget.EditText
+          import android.widget.ProgressBar
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.lifecycle.lifecycleScope
+          import androidx.recyclerview.widget.GridLayoutManager
+          import androidx.recyclerview.widget.RecyclerView
+          import com.google.android.material.chip.Chip
+          import com.google.android.material.chip.ChipGroup
+          import kotlinx.coroutines.Dispatchers
+          import kotlinx.coroutines.launch
+          import kotlinx.coroutines.withContext
+
+          class MainActivity : AppCompatActivity() {
+
+              private lateinit var rvMovies: RecyclerView
+              private lateinit var progressBar: ProgressBar
+              private lateinit var tvMovieCount: TextView
+              private lateinit var chipGroupCategories: ChipGroup
+              private lateinit var etSearch: EditText
+
+              private var allMovies: List<MovieItem> = emptyList()
+              private var selectedCategory: String = "Tümü"
+              private lateinit var adapter: MovieAdapter
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  setContentView(R.layout.activity_main)
+
+                  rvMovies = findViewById(R.id.rvMovies)
+                  progressBar = findViewById(R.id.progressBar)
+                  tvMovieCount = findViewById(R.id.tvMovieCount)
+                  chipGroupCategories = findViewById(R.id.chipGroupCategories)
+                  etSearch = findViewById(R.id.etSearch)
+
+                  val spanCount = if (resources.configuration.screenWidthDp >= 720) 5 else 3
+                  rvMovies.layoutManager = GridLayoutManager(this, spanCount)
+
+                  adapter = MovieAdapter(emptyList()) { movie ->
+                      val intent = Intent(this, PlayerActivity::class.java).apply {
+                          putExtra("MOVIE_TITLE", movie.title)
+                          putExtra("STREAM_URL", movie.streamUrl)
+                      }
+                      startActivity(intent)
+                  }
+                  rvMovies.adapter = adapter
+
+                  etSearch.addTextChangedListener(object : TextWatcher {
+                      override fun afterTextChanged(s: Editable?) = filterMovies()
+                      override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                      override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                  })
+
+                  loadCatalog()
+              }
+
+              private fun loadCatalog() {
+                  lifecycleScope.launch {
+                      try {
+                          val movies = withContext(Dispatchers.IO) { M3uParser.fetchMovies() }
+                          allMovies = movies
+                          progressBar.visibility = View.GONE
+                          tvMovieCount.text = "Toplam ${movies.size} Film"
+                          setupCategoryChips(movies)
+                          adapter.updateList(movies)
+                      } catch (e: Exception) {
+                          progressBar.visibility = View.GONE
+                          tvMovieCount.text = "Bağlantı hatası!"
+                          Toast.makeText(this@MainActivity, "Katalog çekilemedi: ${e.message}", Toast.LENGTH_LONG).show()
+                      }
+                  }
+              }
+
+              private fun setupCategoryChips(movies: List<MovieItem>) {
+                  chipGroupCategories.removeAllViews()
+                  val categories = listOf("Tümü") + movies.map { it.category }.distinct()
+
+                  for (cat in categories) {
+                      val chip = Chip(this).apply {
+                          text = cat
+                          isCheckable = true
+                          isChecked = (cat == "Tümü")
+                          setTextColor(Color.WHITE)
+                          chipBackgroundColor = ColorStateList(
+                              arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+                              intArrayOf(Color.parseColor("#D4AF37"), Color.parseColor("#22222A"))
+                          )
+                          setOnClickListener {
+                              selectedCategory = cat
+                              filterMovies()
+                          }
+                      }
+                      chipGroupCategories.addView(chip)
+                  }
+              }
+
+              private fun filterMovies() {
+                  val query = etSearch.text.toString().trim().lowercase()
+                  val filtered = allMovies.filter { movie ->
+                      val matchesCat = (selectedCategory == "Tümü" || movie.category == selectedCategory)
+                      val matchesQuery = (query.isEmpty() || movie.title.lowercase().contains(query))
+                      matchesCat && matchesQuery
+                  }
+                  tvMovieCount.text = "${filtered.size} Film listeleniyor"
+                  adapter.updateList(filtered)
+              }
+          }
+          """)
+
+          write_file("app/src/main/java/com/shsinema/app/PlayerActivity.kt", """
+          package com.shsinema.app
+
+          import android.net.Uri
+          import android.os.Bundle
+          import android.view.WindowManager
+          import android.widget.TextView
+          import android.widget.Toast
+          import androidx.appcompat.app.AppCompatActivity
+          import androidx.core.view.WindowCompat
+          import androidx.core.view.WindowInsetsCompat
+          import androidx.core.view.WindowInsetsControllerCompat
+          import androidx.media3.common.MediaItem
+          import androidx.media3.common.PlaybackException
+          import androidx.media3.common.Player
+          import androidx.media3.exoplayer.ExoPlayer
+          import androidx.media3.ui.PlayerView
+
+          class PlayerActivity : AppCompatActivity() {
+
+              private var player: ExoPlayer? = null
+              private lateinit var playerView: PlayerView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                  setContentView(R.layout.activity_player)
+                  hideSystemUI()
+
+                  playerView = findViewById(R.id.playerView)
+                  val tvPlayingTitle = findViewById<TextView>(R.id.tvPlayingTitle)
+
+                  val title = intent.getStringExtra("MOVIE_TITLE") ?: "SH Sinema"
+                  val streamUrl = intent.getStringExtra("STREAM_URL") ?: ""
+                  tvPlayingTitle.text = title
+
+                  initializePlayer(streamUrl)
+              }
+
+              private fun initializePlayer(url: String) {
+                  player = ExoPlayer.Builder(this).build().also { exoPlayer ->
+                      playerView.player = exoPlayer
+                      val mediaItem = MediaItem.fromUri(Uri.parse(url))
+                      exoPlayer.setMediaItem(mediaItem)
+                      exoPlayer.addListener(object : Player.Listener {
+                          override fun onPlayerError(error: PlaybackException) {
+                              Toast.makeText(
+                                  this@PlayerActivity,
+                                  "Video akışı açılamadı: ${error.errorCodeName}",
+                                  Toast.LENGTH_LONG
+                              ).show()
+                          }
+                      })
+                      exoPlayer.prepare()
+                      exoPlayer.playWhenReady = true
+                  }
+              }
+
+              private fun hideSystemUI() {
+                  WindowCompat.setDecorFitsSystemWindows(window, false)
+                  WindowInsetsControllerCompat(window, window.decorView).let { controller ->
+                      controller.hide(WindowInsetsCompat.Type.systemBars())
+                      controller.systemBarsBehavior =
+                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                  }
+              }
+
+              override fun onStop() {
+                  super.onStop()
+                  player?.release()
+                  player = null
+              }
+          }
+          """)
+          EOF
+
+      - name: Ensure sh_sinema_logo.png exists in drawable
+        run: |
+          mkdir -p app/src/main/res/drawable
+          if [ ! -f app/src/main/res/drawable/sh_sinema_logo.png ]; then
+            python3 - << 'EOF'
+            import struct, zlib
+            width, height = 256, 256
+            raw = bytearray()
+            for y in range(height):
+                raw.append(0)
+                for x in range(width):
+                    raw.extend((212, 175, 55, 255))
+            def chunk(tag, data):
+                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
+            with open("app/src/main/res/drawable/sh_sinema_logo.png", "wb") as f:
+                f.write(png)
+            EOF
+          fi
+
+      - name: Commit generated project files to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add app/ build.gradle.kts settings.gradle.kts gradle.properties
+          if ! git diff --cached --quiet; then
+            git commit -m "Scaffold SH Sinema Android project"
+            git push
+          fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -30,7 +738,7 @@ jobs:
       - name: Assemble Debug APK
         run: ./gradlew assembleDebug
 
-      - name: Upload Debug APK Artifact
+      - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SH-Sinema-APK
