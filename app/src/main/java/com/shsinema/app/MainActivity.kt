@@ -1,117 +1,166 @@
 package com.shsinema.app
 
 import android.content.Intent
-import android.content.res.ColorStateList
-import android.graphics.Color
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
-import android.view.View
-import android.widget.EditText
-import android.widget.ProgressBar
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.GridLayoutManager
-import androidx.recyclerview.widget.RecyclerView
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
+import java.util.Locale
 
-class MainActivity : AppCompatActivity() {
+private const val ALL = "Tümü"
 
-    private lateinit var rvMovies: RecyclerView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var tvMovieCount: TextView
-    private lateinit var chipGroupCategories: ChipGroup
-    private lateinit var etSearch: EditText
-
-    private var allMovies: List<MovieItem> = emptyList()
-    private var selectedCategory: String = "Tümü"
-    private lateinit var adapter: MovieAdapter
+class MainActivity : ComponentActivity() {
+    private val vm: MainViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
-
-        rvMovies = findViewById(R.id.rvMovies)
-        progressBar = findViewById(R.id.progressBar)
-        tvMovieCount = findViewById(R.id.tvMovieCount)
-        chipGroupCategories = findViewById(R.id.chipGroupCategories)
-        etSearch = findViewById(R.id.etSearch)
-
-        val spanCount = if (resources.configuration.screenWidthDp >= 720) 5 else 3
-        rvMovies.layoutManager = GridLayoutManager(this, spanCount)
-
-        adapter = MovieAdapter(emptyList()) { movie ->
-            val intent = Intent(this, PlayerActivity::class.java).apply {
-                putExtra("MOVIE_TITLE", movie.title)
-                putExtra("STREAM_URL", movie.streamUrl)
-            }
-            startActivity(intent)
-        }
-        rvMovies.adapter = adapter
-
-        etSearch.addTextChangedListener(object : TextWatcher {
-            override fun afterTextChanged(s: Editable?) = filterMovies()
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-        })
-
-        loadCatalog()
-    }
-
-    private fun loadCatalog() {
-        lifecycleScope.launch {
-            try {
-                val movies = withContext(Dispatchers.IO) { M3uParser.fetchMovies() }
-                allMovies = movies
-                progressBar.visibility = View.GONE
-                tvMovieCount.text = "Toplam ${movies.size} Film"
-                setupCategoryChips(movies)
-                adapter.updateList(movies)
-            } catch (e: Exception) {
-                progressBar.visibility = View.GONE
-                tvMovieCount.text = "Bağlantı hatası!"
-                Toast.makeText(this@MainActivity, "Katalog çekilemedi: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun setupCategoryChips(movies: List<MovieItem>) {
-        chipGroupCategories.removeAllViews()
-        val categories = listOf("Tümü") + movies.map { it.category }.distinct()
-
-        for (cat in categories) {
-            val chip = Chip(this).apply {
-                text = cat
-                isCheckable = true
-                isChecked = (cat == "Tümü")
-                setTextColor(Color.WHITE)
-                chipBackgroundColor = ColorStateList(
-                    arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-                    intArrayOf(Color.parseColor("#D4AF37"), Color.parseColor("#22222A"))
-                )
-                setOnClickListener {
-                    selectedCategory = cat
-                    filterMovies()
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme()) {
+                Surface(Modifier.fillMaxSize(), color = Color.Black) {
+                    HomeScreen(vm, onPlay = ::play)
                 }
             }
-            chipGroupCategories.addView(chip)
         }
     }
 
-    private fun filterMovies() {
-        val query = etSearch.text.toString().trim().lowercase()
-        val filtered = allMovies.filter { movie ->
-            val matchesCat = (selectedCategory == "Tümü" || movie.category == selectedCategory)
-            val matchesQuery = (query.isEmpty() || movie.title.lowercase().contains(query))
-            matchesCat && matchesQuery
+    private fun play(movie: Movie) {
+        startActivity(
+            Intent(this, PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_URL, movie.url)
+                .putExtra(PlayerActivity.EXTRA_TITLE, movie.title)
+                .putExtra(PlayerActivity.EXTRA_UA, movie.userAgent)
+                .putExtra(PlayerActivity.EXTRA_REFERER, movie.referer)
+        )
+    }
+}
+
+@Composable
+private fun HomeScreen(vm: MainViewModel, onPlay: (Movie) -> Unit) {
+    val state by vm.state.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf(ALL) }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Image(
+                painter = painterResource(R.drawable.sh_sinema_logo),
+                contentDescription = "SH Sinema",
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+                contentScale = ContentScale.Crop,
+            )
+            Spacer(Modifier.width(12.dp))
+            Text("SH Sinema", style = MaterialTheme.typography.titleLarge)
         }
-        tvMovieCount.text = "${filtered.size} Film listeleniyor"
-        adapter.updateList(filtered)
+        Spacer(Modifier.height(8.dp))
+
+        when (val s = state) {
+            UiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator() }
+            is UiState.Error -> Column(
+                Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(s.message)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = vm::load) { Text("Tekrar dene") }
+            }
+            is UiState.Ready -> {
+                val categories = remember(s.movies) {
+                    listOf(ALL) + s.movies.map { it.group }.distinct().sorted()
+                }
+                val tr = Locale("tr")
+                val filtered = remember(s.movies, query, category) {
+                    val q = query.trim().lowercase(tr)
+                    s.movies.filter {
+                        (category == ALL || it.group == category) &&
+                            (q.isEmpty() || it.title.lowercase(tr).contains(q))
+                    }
+                }
+
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    placeholder = { Text("Film ara…") },
+                )
+                Spacer(Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(categories) { c ->
+                        FilterChip(
+                            selected = c == category,
+                            onClick = { category = c },
+                            label = { Text(c) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(140.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    items(filtered, key = { it.id }) { movie ->
+                        MovieCard(movie) { onPlay(movie) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MovieCard(movie: Movie, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Column(
+        Modifier
+            .onFocusChanged { focused = it.isFocused }
+            .border(if (focused) 3.dp else 0.dp, MaterialTheme.colorScheme.primary, shape)
+            .clip(shape)
+            .clickable(onClick = onClick)
+    ) {
+        AsyncImage(
+            model = movie.logo,
+            contentDescription = movie.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(2f / 3f)
+                .background(Color(0xFF222222)),
+        )
+        Text(
+            movie.title,
+            modifier = Modifier.padding(6.dp),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
