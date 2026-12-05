@@ -4,51 +4,60 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object M3uParser {
-    private const val M3U_URL =
+    const val CATALOG_URL =
         "https://raw.githubusercontent.com/GitLatte/patr0n/refs/heads/site/lists/power-sinema.m3u"
 
-    private const val USER_AGENT =
-        "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+    private val attrRegex = Regex("""([\w-]+)="([^"]*)"""")
 
-    fun fetchMovies(): List<MovieItem> {
-        val movies = mutableListOf<MovieItem>()
-        val connection = URL(M3U_URL).openConnection() as HttpURLConnection
-        connection.connectTimeout = 15000
-        connection.readTimeout = 15000
-        connection.instanceFollowRedirects = true
-        connection.setRequestProperty("User-Agent", USER_AGENT)
+    fun fetch(url: String = CATALOG_URL): List<Movie> {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        try {
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            return parse(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
 
-        val lines = connection.inputStream.bufferedReader().use { it.readLines() }
-        var currentTitle = ""
-        var currentLogo = ""
-        var currentCategory = "Genel"
+    fun parse(text: String): List<Movie> {
+        val out = mutableListOf<Movie>()
+        var title: String? = null
+        var logo: String? = null
+        var group = "Diğer"
+        var ua: String? = null
+        var ref: String? = null
 
-        val logoRegex = Regex("""tvg-logo="([^"]*)"""")
-        val groupRegex = Regex("""group-title="([^"]*)"""")
-
-        for (rawLine in lines) {
-            val line = rawLine.trim()
-            if (line.startsWith("#EXTINF")) {
-                currentLogo = logoRegex.find(line)?.groupValues?.get(1)?.trim().orEmpty()
-                val extractedGroup = groupRegex.find(line)?.groupValues?.get(1)?.trim()
-                currentCategory = if (!extractedGroup.isNullOrEmpty()) extractedGroup else "Genel"
-                currentTitle = line.substringAfterLast(",").trim()
-            } else if (line.isNotEmpty() && !line.startsWith("#")) {
-                if (currentTitle.isNotEmpty()) {
-                    movies.add(
-                        MovieItem(
-                            title = currentTitle,
-                            logoUrl = currentLogo,
-                            category = currentCategory,
-                            streamUrl = line
-                        )
-                    )
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            when {
+                line.isEmpty() -> Unit
+                line.startsWith("#EXTINF", ignoreCase = true) -> {
+                    val attrs = attrRegex.findAll(line)
+                        .associate { it.groupValues[1].lowercase() to it.groupValues[2] }
+                    logo = attrs["tvg-logo"]?.takeIf { it.isNotBlank() }
+                    group = attrs["group-title"]?.takeIf { it.isNotBlank() } ?: "Diğer"
+                    val afterAttrs = line.substringAfterLast('"', line)
+                    title = afterAttrs.substringAfter(',', "").trim()
+                        .ifBlank { attrs["tvg-name"] ?: "" }
+                    ua = null
+                    ref = null
                 }
-                currentTitle = ""
-                currentLogo = ""
-                currentCategory = "Genel"
+                line.startsWith("#EXTVLCOPT:http-user-agent=", ignoreCase = true) ->
+                    ua = line.substringAfter('=').trim()
+                line.startsWith("#EXTVLCOPT:http-referrer=", ignoreCase = true) ||
+                    line.startsWith("#EXTVLCOPT:http-referer=", ignoreCase = true) ->
+                    ref = line.substringAfter('=').trim()
+                line.startsWith("#") -> Unit
+                else -> {
+                    if (title != null) {
+                        out += Movie(out.size, title!!.ifBlank { "Adsız" }, line, logo, group, ua, ref)
+                    }
+                    title = null; logo = null; group = "Diğer"; ua = null; ref = null
+                }
             }
         }
-        return movies
+        return out
     }
 }
