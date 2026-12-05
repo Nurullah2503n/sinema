@@ -40,8 +40,12 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.4")
 
+    // ExoPlayer (Media3) - M3U8 (HLS), Progressive ve Extractor desteği
     implementation("androidx.media3:media3-exoplayer:1.4.1")
     implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
+    implementation("androidx.media3:media3-datasource:1.4.1")
+    implementation("androidx.media3:media3-extractor:1.4.1")
     implementation("androidx.media3:media3-ui:1.4.1")
 
     implementation("com.github.bumptech.glide:glide:4.16.0")
