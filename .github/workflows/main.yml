@@ -698,22 +698,7 @@ jobs:
       - name: Ensure sh_sinema_logo.png exists in drawable
         run: |
           mkdir -p app/src/main/res/drawable
-          if [ ! -f app/src/main/res/drawable/sh_sinema_logo.png ]; then
-            python3 - << 'EOF'
-            import struct, zlib
-            width, height = 256, 256
-            raw = bytearray()
-            for y in range(height):
-                raw.append(0)
-                for x in range(width):
-                    raw.extend((212, 175, 55, 255))
-            def chunk(tag, data):
-                return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-            png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(raw))) + chunk(b"IEND", b"")
-            with open("app/src/main/res/drawable/sh_sinema_logo.png", "wb") as f:
-                f.write(png)
-            EOF
-          fi
+          python3 -c 'import os, struct, zlib; p="app/src/main/res/drawable/sh_sinema_logo.png"; open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+b"IHDR"+struct.pack(">IIBBBBB",64,64,8,6,0,0,0)+struct.pack(">I",zlib.crc32(b"IHDR"+struct.pack(">IIBBBBB",64,64,8,6,0,0,0))&0xffffffff)+struct.pack(">I",len(zlib.compress(b"".join(b"\x00"+b"\xd4\xaf\x37\xff"*64 for _ in range(64)))))+b"IDAT"+zlib.compress(b"".join(b"\x00"+b"\xd4\xaf\x37\xff"*64 for _ in range(64)))+struct.pack(">I",zlib.crc32(b"IDAT"+zlib.compress(b"".join(b"\x00"+b"\xd4\xaf\x37\xff"*64 for _ in range(64))))&0xffffffff)+struct.pack(">I",0)+b"IEND"+struct.pack(">I",zlib.crc32(b"IEND")&0xffffffff)) if not os.path.exists(p) else None'
 
       - name: Commit generated project files to repository
         run: |
