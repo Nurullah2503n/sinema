@@ -13,12 +13,28 @@
         app:show_buffering="when_playing"
         app:use_controller="true" />
 
+    <WebView
+        android:id="@+id/webViewPlayer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+
+    <ProgressBar
+        android:id="@+id/playerLoading"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:indeterminateTint="#FFD700"
+        android:visibility="gone" />
+
     <ImageView
-        android:layout_width="90dp"
-        android:layout_height="48dp"
+        android:layout_width="96dp"
+        android:layout_height="52dp"
         android:layout_gravity="top|end"
         android:layout_margin="16dp"
-        android:alpha="0.75"
+        android:alpha="0.8"
+        android:contentDescription="SH Sinema"
+        android:scaleType="fitCenter"
         android:src="@drawable/sh_sinema_logo" />
 
     <TextView
@@ -27,7 +43,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
         android:layout_margin="16dp"
-        android:background="#80000000"
+        android:background="#99000000"
         android:paddingHorizontal="12dp"
         android:paddingVertical="6dp"
         android:textColor="#FFD700"
