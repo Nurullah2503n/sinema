@@ -1,12 +1,8 @@
 package com.shsinema.app
 
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.view.View
 import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -14,22 +10,15 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
 class PlayerActivity : AppCompatActivity() {
 
     private var player: ExoPlayer? = null
     private lateinit var playerView: PlayerView
-    private lateinit var layoutErrorBox: LinearLayout
-    private lateinit var tvErrorDetail: TextView
-    private var streamUrl: String = ""
-    private var fallbackAttempted: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -38,123 +27,32 @@ class PlayerActivity : AppCompatActivity() {
         hideSystemUI()
 
         playerView = findViewById(R.id.playerView)
-        layoutErrorBox = findViewById(R.id.layoutErrorBox)
-        tvErrorDetail = findViewById(R.id.tvErrorDetail)
+        val tvPlayingTitle = findViewById<TextView>(R.id.tvPlayingTitle)
 
         val title = intent.getStringExtra("MOVIE_TITLE") ?: "SH Sinema"
-        streamUrl = intent.getStringExtra("STREAM_URL")?.trim().orEmpty()
+        val streamUrl = intent.getStringExtra("STREAM_URL") ?: ""
+        tvPlayingTitle.text = title
 
-        findViewById<TextView>(R.id.tvPlayingTitle).text = title
-        findViewById<Button>(R.id.btnRetry).setOnClickListener {
-            fallbackAttempted = false
-            startExoPlayer(streamUrl, forceMime = null)
-        }
-        findViewById<Button>(R.id.btnExternal).setOnClickListener {
-            openExternalPlayer(streamUrl)
-        }
-
-        if (streamUrl.isEmpty()) {
-            showError("Yayın URL'si boş", "")
-            return
-        }
-
-        // 1. Öncelik: Doğrudan ExoPlayer ile aç
-        fallbackAttempted = false
-        startExoPlayer(streamUrl, forceMime = null)
+        initializePlayer(streamUrl)
     }
 
-    private fun startExoPlayer(url: String, forceMime: String?) {
-        releasePlayer()
-        layoutErrorBox.visibility = View.GONE
-
-        val uri = Uri.parse(url)
-        val referer = if (!uri.host.isNullOrEmpty()) {
-            "${uri.scheme ?: "https"}://${uri.host}/"
-        } else {
-            "https://raw.githubusercontent.com/"
+    private fun initializePlayer(url: String) {
+        player = ExoPlayer.Builder(this).build().also { exoPlayer ->
+            playerView.player = exoPlayer
+            val mediaItem = MediaItem.fromUri(Uri.parse(url))
+            exoPlayer.setMediaItem(mediaItem)
+            exoPlayer.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    Toast.makeText(
+                        this@PlayerActivity,
+                        "Video akışı açılamadı: ${error.errorCodeName}",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            })
+            exoPlayer.prepare()
+            exoPlayer.playWhenReady = true
         }
-
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent(
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-            )
-            .setDefaultRequestProperties(mapOf("Referer" to referer))
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(25000)
-
-        val mediaSourceFactory = DefaultMediaSourceFactory(this)
-            .setDataSourceFactory(dataSourceFactory)
-
-        val itemBuilder = MediaItem.Builder().setUri(uri)
-        if (!forceMime.isNullOrEmpty()) {
-            itemBuilder.setMimeType(forceMime)
-        }
-
-        player = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(mediaSourceFactory)
-            .build()
-            .also { exo ->
-                playerView.player = exo
-                exo.setMediaItem(itemBuilder.build())
-                exo.addListener(object : Player.Listener {
-                    override fun onPlayerError(error: PlaybackException) {
-                        // ExoPlayer ilk denemede hata verirse alternatif MIME ile tekrar dene
-                        if (!fallbackAttempted) {
-                            fallbackAttempted = true
-                            val lower = url.lowercase()
-                            val altMime = when {
-                                forceMime != MimeTypes.APPLICATION_M3U8 &&
-                                    (lower.contains("m3u8") || lower.contains("hls")) ->
-                                    MimeTypes.APPLICATION_M3U8
-                                forceMime != MimeTypes.APPLICATION_MPD &&
-                                    lower.contains("mpd") ->
-                                    MimeTypes.APPLICATION_MPD
-                                else -> null
-                            }
-                            if (altMime != null) {
-                                startExoPlayer(url, forceMime = altMime)
-                                return
-                            }
-                        }
-
-                        // ExoPlayer açamadı: hata bilgisini göster ve harici oynatıcı seçeneği sun
-                        val causeMsg = error.cause?.message.orEmpty()
-                        showError(
-                            "ExoPlayer açamadı: ${error.errorCodeName} (${error.errorCode})\n$causeMsg",
-                            url
-                        )
-                    }
-                })
-                exo.prepare()
-                exo.playWhenReady = true
-            }
-    }
-
-    private fun openExternalPlayer(url: String) {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(Uri.parse(url), "video/*")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            startActivity(intent)
-        } catch (_: Exception) {
-            Toast.makeText(this, "Harici video oynatıcı bulunamadı", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun showError(detail: String, url: String) {
-        layoutErrorBox.visibility = View.VISIBLE
-        tvErrorDetail.text = if (url.isNotEmpty()) {
-            "$detail\n\nURL: $url"
-        } else {
-            detail
-        }
-    }
-
-    private fun releasePlayer() {
-        player?.release()
-        player = null
     }
 
     private fun hideSystemUI() {
@@ -168,6 +66,7 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
-        releasePlayer()
+        player?.release()
+        player = null
     }
 }
