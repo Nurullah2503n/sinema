@@ -18,7 +18,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Scaffold full Android project files if missing
+      - name: Write complete SH Sinema Android source files
         run: |
           python3 - << 'EOF'
           import os
@@ -84,8 +84,8 @@ jobs:
                   applicationId = "com.shsinema.app"
                   minSdk = 23
                   targetSdk = 34
-                  versionCode = 1
-                  versionName = "1.0"
+                  versionCode = 2
+                  versionName = "2.0"
               }
 
               buildTypes {
@@ -115,6 +115,9 @@ jobs:
 
               implementation("androidx.media3:media3-exoplayer:1.4.1")
               implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+              implementation("androidx.media3:media3-exoplayer-dash:1.4.1")
+              implementation("androidx.media3:media3-datasource:1.4.1")
+              implementation("androidx.media3:media3-extractor:1.4.1")
               implementation("androidx.media3:media3-ui:1.4.1")
 
               implementation("com.github.bumptech.glide:glide:4.16.0")
@@ -142,6 +145,7 @@ jobs:
 
               <application
                   android:allowBackup="true"
+                  android:hardwareAccelerated="true"
                   android:icon="@drawable/sh_sinema_logo"
                   android:label="@string/app_name"
                   android:roundIcon="@drawable/sh_sinema_logo"
@@ -163,6 +167,7 @@ jobs:
                   <activity
                       android:name=".PlayerActivity"
                       android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+                      android:hardwareAccelerated="true"
                       android:screenOrientation="sensorLandscape"
                       android:theme="@style/Theme.MaterialComponents.NoActionBar" />
               </application>
@@ -356,12 +361,28 @@ jobs:
                   app:show_buffering="when_playing"
                   app:use_controller="true" />
 
+              <WebView
+                  android:id="@+id/webViewPlayer"
+                  android:layout_width="match_parent"
+                  android:layout_height="match_parent"
+                  android:visibility="gone" />
+
+              <ProgressBar
+                  android:id="@+id/playerLoading"
+                  android:layout_width="wrap_content"
+                  android:layout_height="wrap_content"
+                  android:layout_gravity="center"
+                  android:indeterminateTint="#FFD700"
+                  android:visibility="gone" />
+
               <ImageView
-                  android:layout_width="90dp"
-                  android:layout_height="48dp"
+                  android:layout_width="96dp"
+                  android:layout_height="52dp"
                   android:layout_gravity="top|end"
                   android:layout_margin="16dp"
-                  android:alpha="0.75"
+                  android:alpha="0.8"
+                  android:contentDescription="SH Sinema"
+                  android:scaleType="fitCenter"
                   android:src="@drawable/sh_sinema_logo" />
 
               <TextView
@@ -370,7 +391,7 @@ jobs:
                   android:layout_height="wrap_content"
                   android:layout_gravity="top|start"
                   android:layout_margin="16dp"
-                  android:background="#80000000"
+                  android:background="#99000000"
                   android:paddingHorizontal="12dp"
                   android:paddingVertical="6dp"
                   android:textColor="#FFD700"
@@ -401,14 +422,18 @@ jobs:
               private const val M3U_URL =
                   "https://raw.githubusercontent.com/GitLatte/patr0n/refs/heads/site/lists/power-sinema.m3u"
 
+              private const val USER_AGENT =
+                  "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+
               fun fetchMovies(): List<MovieItem> {
                   val movies = mutableListOf<MovieItem>()
                   val connection = URL(M3U_URL).openConnection() as HttpURLConnection
                   connection.connectTimeout = 15000
                   connection.readTimeout = 15000
-                  connection.setRequestProperty("User-Agent", "SHSinemaApp/1.0")
+                  connection.instanceFollowRedirects = true
+                  connection.setRequestProperty("User-Agent", USER_AGENT)
 
-                  val lines = connection.inputStream.bufferedReader().readLines()
+                  val lines = connection.inputStream.bufferedReader().use { it.readLines() }
                   var currentTitle = ""
                   var currentLogo = ""
                   var currentCategory = "Genel"
@@ -419,7 +444,7 @@ jobs:
                   for (rawLine in lines) {
                       val line = rawLine.trim()
                       if (line.startsWith("#EXTINF")) {
-                          currentLogo = logoRegex.find(line)?.groupValues?.get(1) ?: ""
+                          currentLogo = logoRegex.find(line)?.groupValues?.get(1)?.trim().orEmpty()
                           val extractedGroup = groupRegex.find(line)?.groupValues?.get(1)?.trim()
                           currentCategory = if (!extractedGroup.isNullOrEmpty()) extractedGroup else "Genel"
                           currentTitle = line.substringAfterLast(",").trim()
@@ -622,9 +647,18 @@ jobs:
           write_file("app/src/main/java/com/shsinema/app/PlayerActivity.kt", """
           package com.shsinema.app
 
+          import android.annotation.SuppressLint
           import android.net.Uri
           import android.os.Bundle
+          import android.view.View
           import android.view.WindowManager
+          import android.webkit.WebChromeClient
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import android.webkit.WebSettings
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.ProgressBar
           import android.widget.TextView
           import android.widget.Toast
           import androidx.appcompat.app.AppCompatActivity
@@ -632,15 +666,22 @@ jobs:
           import androidx.core.view.WindowInsetsCompat
           import androidx.core.view.WindowInsetsControllerCompat
           import androidx.media3.common.MediaItem
+          import androidx.media3.common.MimeTypes
           import androidx.media3.common.PlaybackException
           import androidx.media3.common.Player
+          import androidx.media3.datasource.DefaultHttpDataSource
           import androidx.media3.exoplayer.ExoPlayer
+          import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
           import androidx.media3.ui.PlayerView
 
           class PlayerActivity : AppCompatActivity() {
 
               private var player: ExoPlayer? = null
               private lateinit var playerView: PlayerView
+              private lateinit var webViewPlayer: WebView
+              private lateinit var playerLoading: ProgressBar
+              private var streamUrl: String = ""
+              private var sniffedStreamTried = false
 
               override fun onCreate(savedInstanceState: Bundle?) {
                   super.onCreate(savedInstanceState)
@@ -649,32 +690,162 @@ jobs:
                   hideSystemUI()
 
                   playerView = findViewById(R.id.playerView)
-                  val tvPlayingTitle = findViewById<TextView>(R.id.tvPlayingTitle)
+                  webViewPlayer = findViewById(R.id.webViewPlayer)
+                  playerLoading = findViewById(R.id.playerLoading)
 
                   val title = intent.getStringExtra("MOVIE_TITLE") ?: "SH Sinema"
-                  val streamUrl = intent.getStringExtra("STREAM_URL") ?: ""
-                  tvPlayingTitle.text = title
+                  streamUrl = intent.getStringExtra("STREAM_URL")?.trim().orEmpty()
+                  findViewById<TextView>(R.id.tvPlayingTitle).text = title
 
-                  initializePlayer(streamUrl)
+                  if (streamUrl.isEmpty()) {
+                      Toast.makeText(this, "Yayın adresi boş", Toast.LENGTH_LONG).show()
+                      finish()
+                      return
+                  }
+
+                  if (isDirectMediaStream(streamUrl)) {
+                      // Doğrudan .m3u8 / .mp4 / .mkv / .ts akışı -> İlk olarak ExoPlayer
+                      startExoPlayer(streamUrl, refererOverride = null)
+                  } else {
+                      // Web embed sayfası (ör: ha.vixolity.com/vs/...) -> WebView'da aç ve akışı yakala
+                      openWebPlayerAndSniff(streamUrl)
+                  }
               }
 
-              private fun initializePlayer(url: String) {
-                  player = ExoPlayer.Builder(this).build().also { exoPlayer ->
-                      playerView.player = exoPlayer
-                      val mediaItem = MediaItem.fromUri(Uri.parse(url))
-                      exoPlayer.setMediaItem(mediaItem)
-                      exoPlayer.addListener(object : Player.Listener {
-                          override fun onPlayerError(error: PlaybackException) {
-                              Toast.makeText(
-                                  this@PlayerActivity,
-                                  "Video akışı açılamadı: ${error.errorCodeName}",
-                                  Toast.LENGTH_LONG
-                              ).show()
-                          }
-                      })
-                      exoPlayer.prepare()
-                      exoPlayer.playWhenReady = true
+              private fun isDirectMediaStream(url: String): Boolean {
+                  val path = Uri.parse(url).path?.lowercase().orEmpty()
+                  return path.endsWith(".m3u8") ||
+                      path.endsWith(".mp4") ||
+                      path.endsWith(".mkv") ||
+                      path.endsWith(".ts") ||
+                      path.endsWith(".mpd") ||
+                      path.endsWith(".webm")
+              }
+
+              private fun startExoPlayer(url: String, refererOverride: String?) {
+                  releasePlayer()
+                  playerLoading.visibility = View.VISIBLE
+                  webViewPlayer.visibility = View.GONE
+                  playerView.visibility = View.VISIBLE
+
+                  val uri = Uri.parse(url)
+                  val referer = refererOverride ?: if (!uri.host.isNullOrEmpty()) {
+                      "${uri.scheme ?: "https"}://${uri.host}/"
+                  } else {
+                      "https://ha.vixolity.com/"
                   }
+
+                  val dataSourceFactory = DefaultHttpDataSource.Factory()
+                      .setUserAgent(
+                          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                      )
+                      .setDefaultRequestProperties(
+                          mapOf(
+                              "Referer" to referer,
+                              "Origin" to referer.trimEnd('/'),
+                              "Accept" to "*/*"
+                          )
+                      )
+                      .setAllowCrossProtocolRedirects(true)
+                      .setConnectTimeoutMs(20000)
+                      .setReadTimeoutMs(25000)
+
+                  val mediaSourceFactory = DefaultMediaSourceFactory(this)
+                      .setDataSourceFactory(dataSourceFactory)
+
+                  val itemBuilder = MediaItem.Builder().setUri(uri)
+                  if (url.lowercase().contains(".m3u8")) {
+                      itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                  }
+
+                  player = ExoPlayer.Builder(this)
+                      .setMediaSourceFactory(mediaSourceFactory)
+                      .build()
+                      .also { exo ->
+                          playerView.player = exo
+                          exo.setMediaItem(itemBuilder.build())
+                          exo.addListener(object : Player.Listener {
+                              override fun onPlaybackStateChanged(playbackState: Int) {
+                                  if (playbackState == Player.STATE_READY) {
+                                      playerLoading.visibility = View.GONE
+                                  }
+                              }
+
+                              override fun onPlayerError(error: PlaybackException) {
+                                  playerLoading.visibility = View.GONE
+                                  // ExoPlayer açamazsa sessizce WebView oynatıcıya geç (hata kutusu gösterme)
+                                  openWebPlayerOnly(streamUrl)
+                              }
+                          })
+                          exo.prepare()
+                          exo.playWhenReady = true
+                      }
+              }
+
+              @SuppressLint("SetJavaScriptEnabled")
+              private fun setupWebView() {
+                  webViewPlayer.settings.apply {
+                      javaScriptEnabled = true
+                      domStorageEnabled = true
+                      databaseEnabled = true
+                      loadWithOverviewMode = true
+                      useWideViewPort = true
+                      mediaPlaybackRequiresUserGesture = false
+                      mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                      userAgentString =
+                          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+                  }
+                  webViewPlayer.webChromeClient = WebChromeClient()
+              }
+
+              private fun openWebPlayerAndSniff(pageUrl: String) {
+                  releasePlayer()
+                  playerLoading.visibility = View.VISIBLE
+                  playerView.visibility = View.GONE
+                  webViewPlayer.visibility = View.VISIBLE
+                  setupWebView()
+
+                  webViewPlayer.webViewClient = object : WebViewClient() {
+                      override fun onPageFinished(view: WebView?, url: String?) {
+                          playerLoading.visibility = View.GONE
+                      }
+
+                      override fun shouldInterceptRequest(
+                          view: WebView?,
+                          request: WebResourceRequest?
+                      ): WebResourceResponse? {
+                          val reqUrl = request?.url?.toString().orEmpty()
+                          val lower = reqUrl.lowercase()
+
+                          if (!sniffedStreamTried &&
+                              (lower.contains(".m3u8") || lower.contains(".mp4")) &&
+                              !lower.contains("favicon")
+                          ) {
+                              sniffedStreamTried = true
+                              runOnUiThread {
+                                  startExoPlayer(reqUrl, refererOverride = pageUrl)
+                              }
+                          }
+                          return super.shouldInterceptRequest(view, request)
+                      }
+                  }
+
+                  webViewPlayer.loadUrl(pageUrl)
+              }
+
+              private fun openWebPlayerOnly(pageUrl: String) {
+                  releasePlayer()
+                  playerLoading.visibility = View.GONE
+                  playerView.visibility = View.GONE
+                  webViewPlayer.visibility = View.VISIBLE
+                  setupWebView()
+                  webViewPlayer.webViewClient = WebViewClient()
+                  webViewPlayer.loadUrl(pageUrl)
+              }
+
+              private fun releasePlayer() {
+                  player?.release()
+                  player = null
               }
 
               private fun hideSystemUI() {
@@ -688,25 +859,20 @@ jobs:
 
               override fun onStop() {
                   super.onStop()
-                  player?.release()
-                  player = null
+                  releasePlayer()
+                  webViewPlayer.destroy()
               }
           }
           """)
           EOF
 
-      - name: Ensure sh_sinema_logo.png exists in drawable
-        run: |
-          mkdir -p app/src/main/res/drawable
-          python3 -c 'import os, struct, zlib; p="app/src/main/res/drawable/sh_sinema_logo.png"; open(p,"wb").write(b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+b"IHDR"+struct.pack(">IIBBBBB",64,64,8,6,0,0,0)+struct.pack(">I",zlib.crc32(b"IHDR"+struct.pack(">IIBBBBB",64,64,8,6,0,0,0))&0xffffffff)+struct.pack(">I",len(zlib.compress(b"".join(b"\x00"+b"\xd4\xaf\x37\xff"*64 for _ in range(64)))))+b"IDAT"+zlib.compress(b"".join(b"\x00"+b"\xd4\xaf\x37\xff"*64 for _ in range(64)))+struct.pack(">I",zlib.crc32(b"IDAT"+zlib.compress(b"".join(b"\x00"+b"\xd4\xaf\x37\xff"*64 for _ in range(64))))&0xffffffff)+struct.pack(">I",0)+b"IEND"+struct.pack(">I",zlib.crc32(b"IEND")&0xffffffff)) if not os.path.exists(p) else None'
-
-      - name: Commit generated project files to repository
+      - name: Commit updated source files
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add app/ build.gradle.kts settings.gradle.kts gradle.properties
           if ! git diff --cached --quiet; then
-            git commit -m "Scaffold SH Sinema Android project"
+            git commit -m "Fix hybrid ExoPlayer and WebView embed playback"
             git push
           fi
 
